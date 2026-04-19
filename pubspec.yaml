@@ -1,0 +1,59 @@
+name: chantierpro
+description: "ChantierPro — Application mobile de gestion de rapports de chantier"
+publish_to: none
+version: 1.0.0+1
+
+environment:
+  sdk: ">=3.2.0 <4.0.0"
+
+dependencies:
+  flutter:
+    sdk: flutter
+
+  # Navigation
+  go_router: ^14.6.2
+
+  # State management
+  flutter_riverpod: ^2.6.1
+  riverpod_annotation: ^2.6.1
+
+  # HTTP client
+  dio: ^5.7.0
+
+  # Secure storage (JWT tokens)
+  flutter_secure_storage: ^9.2.2
+
+  # Image handling
+  image_picker: ^1.1.2
+  cached_network_image: ^3.4.1
+
+  # Audio recording & permissions
+  record: ^6.0.0
+  permission_handler: ^11.3.1
+  path_provider: ^2.1.4
+
+  # PDF export & partage
+  share_plus: ^10.1.4
+  open_file: ^3.5.10
+
+  # UI enhancements
+  shimmer: ^3.0.0
+  fl_chart: ^0.69.0
+  intl: ^0.19.0
+  timeago: ^3.7.0
+
+  # Icons
+  cupertino_icons: ^1.0.8
+
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+  flutter_lints: ^4.0.0
+  build_runner: ^2.4.13
+  riverpod_generator: ^2.6.1
+
+flutter:
+  uses-material-design: true
+  assets:
+    - assets/images/
+    - assets/icons/
