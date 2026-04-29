@@ -2,16 +2,14 @@ import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:go_router/go_router.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:record/record.dart';
 import '../../core/constants/app_colors.dart';
 import '../../core/constants/app_theme.dart';
 import '../../core/providers/auth_provider.dart';
-import '../../core/services/api_service.dart';
-import '../../core/models/report.dart';
 import '../../shared/widgets/app_button.dart';
+import '../../shared/navigation/app_router.dart';
 
 // ─── Photo models ──────────────────────────────────────────────────────────────
 
@@ -57,7 +55,7 @@ class _ReportContentScreenState extends ConsumerState<ReportContentScreen> {
   final _globalCommentCtrl   = TextEditingController();
 
   List<_RemotePhoto> _remotePhotos = [];
-  List<_LocalPhoto>  _localPhotos  = [];
+  final List<_LocalPhoto>  _localPhotos  = [];
 
   bool _loadingDraft  = true;
   bool _saving        = false;
@@ -96,7 +94,6 @@ class _ReportContentScreenState extends ConsumerState<ReportContentScreen> {
 
   // ─── Photo capture ────────────────────────────────────────────────────────────
 
-  /// Ouvre la caméra. Après la capture, affiche immédiatement la feuille de commentaire.
   Future<void> _takePhoto() async {
     final xf = await _picker.pickImage(source: ImageSource.camera, imageQuality: 85);
     if (xf == null || !mounted) return;
@@ -104,13 +101,9 @@ class _ReportContentScreenState extends ConsumerState<ReportContentScreen> {
     final photo = _LocalPhoto(File(xf.path));
     setState(() => _localPhotos.add(photo));
 
-    // Commentaire immédiat après la capture
-    await _showCommentSheet(photo, isNew: true);
+    await _showPhotoChoiceSheet(photo);
   }
 
-  /// Ouvre la galerie (sélection unique ou multiple).
-  /// - 1 photo  → feuille de commentaire individuelle
-  /// - N photos → feuille de commentaire global pour tout le lot
   Future<void> _pickFromGallery() async {
     final picked = await _picker.pickMultiImage(imageQuality: 85);
     if (picked.isEmpty || !mounted) return;
@@ -119,16 +112,18 @@ class _ReportContentScreenState extends ConsumerState<ReportContentScreen> {
     setState(() => _localPhotos.addAll(photos));
 
     if (photos.length == 1) {
-      await _showCommentSheet(photos.first, isNew: true);
+      await _showPhotoChoiceSheet(photos.first);
     } else {
-      await _showBatchCommentSheet(photos);
+      await _showBatchChoiceSheet(photos);
     }
   }
 
   // ─── Feuilles de commentaire ──────────────────────────────────────────────────
 
-  /// Feuille pour ajouter / modifier le commentaire d'une photo individuelle.
-  Future<void> _showCommentSheet(_LocalPhoto photo, {bool isNew = false}) async {
+  Future<void> _showCommentSheet(_LocalPhoto photo, {
+    String title = 'Décrire la photo',
+    bool showSkip = false,
+  }) async {
     final ctrl = TextEditingController(text: photo.caption);
     await showModalBottomSheet(
       context:         context,
@@ -138,11 +133,11 @@ class _ReportContentScreenState extends ConsumerState<ReportContentScreen> {
       builder: (_) => _CommentSheet(
         ctrl:         ctrl,
         thumbnailFile: photo.file,
-        title:        isNew ? 'Commentaire de la photo' : 'Modifier le commentaire',
+        title:        title,
         hint:         'Décrivez ce que vous observez…',
         transcribeFn: (f) => ref.read(apiServiceProvider).transcribeStandalone(f),
-        onConfirm:    () => Navigator.of(context).pop(),
-        onSkip:       isNew ? () => Navigator.of(context).pop() : null,
+        onConfirm:    () {},
+        onSkip:       showSkip ? () {} : null,
       ),
     );
     if (mounted) {
@@ -151,31 +146,40 @@ class _ReportContentScreenState extends ConsumerState<ReportContentScreen> {
     ctrl.dispose();
   }
 
-  /// Feuille pour ajouter un commentaire global à un lot de photos.
-  Future<void> _showBatchCommentSheet(List<_LocalPhoto> photos) async {
-    final ctrl = TextEditingController();
-    await showModalBottomSheet(
+  Future<void> _showPhotoChoiceSheet(_LocalPhoto photo) async {
+    final describe = await showModalBottomSheet<bool>(
       context:         context,
       isScrollControlled: true,
       backgroundColor: Colors.transparent,
-      builder: (_) => _BatchCommentSheet(
-        photoFiles:   photos.map((p) => p.file).toList(),
-        ctrl:         ctrl,
-        transcribeFn: (f) => ref.read(apiServiceProvider).transcribeStandalone(f),
-        onConfirm: () => Navigator.of(context).pop(),
-        onSkip:    () => Navigator.of(context).pop(),
-      ),
+      builder: (_) => _PhotoChoiceSheet(thumbnailFile: photo.file),
     );
-    if (mounted && ctrl.text.trim().isNotEmpty) {
-      setState(() {
-        for (final p in photos) {
-          p.caption = ctrl.text.trim();
-        }
-      });
-    }
-    ctrl.dispose();
+    if (!mounted || describe != true) return;
+    await _showCommentSheet(photo);
   }
 
+  Future<void> _showBatchChoiceSheet(List<_LocalPhoto> photos) async {
+    final describe = await showModalBottomSheet<bool>(
+      context:         context,
+      isScrollControlled: true,
+      backgroundColor: Colors.transparent,
+      builder: (_) => _BatchChoiceSheet(photoFiles: photos.map((p) => p.file).toList()),
+    );
+    if (!mounted || describe != true) return;
+    for (final photo in photos) {
+      if (!mounted) return;
+      await _showCommentSheet(photo, showSkip: true);
+    }
+  }
+
+  Future<void> _describeUndescribed() async {
+    final undescribed = _localPhotos.where((p) => p.caption.isEmpty).toList();
+    for (final photo in undescribed) {
+      if (!mounted) return;
+      await _showCommentSheet(photo, showSkip: true);
+    }
+  }
+
+  /// Feuille pour ajouter un commentaire global à un lot de photos.
   /// Feuille pour modifier le commentaire d'une photo distante (déjà uploadée).
   Future<void> _editRemoteCaption(_RemotePhoto photo) async {
     final ctrl = TextEditingController(text: photo.caption);
@@ -189,7 +193,7 @@ class _ReportContentScreenState extends ConsumerState<ReportContentScreen> {
         title:         'Modifier le commentaire',
         hint:          'Commentaire…',
         transcribeFn:  (f) => ref.read(apiServiceProvider).transcribeStandalone(f),
-        onConfirm:     () => Navigator.of(context).pop(),
+        onConfirm:     () {},
       ),
     );
     if (!mounted) { ctrl.dispose(); return; }
@@ -263,8 +267,8 @@ class _ReportContentScreenState extends ConsumerState<ReportContentScreen> {
   // ─── Sauvegarde ──────────────────────────────────────────────────────────────
 
   int get _totalPhotos => _remotePhotos.length + _localPhotos.length;
-  // Photos locales qui n'ont pas encore été uploadées (pas en cours, pas en erreur résolue)
   int get _pendingUploads => _localPhotos.where((p) => !p.uploading).length;
+  int get _undescribedLocalCount => _localPhotos.where((p) => p.caption.isEmpty).length;
 
   Future<bool> _uploadPending() async {
     final api = ref.read(apiServiceProvider);
@@ -299,28 +303,31 @@ class _ReportContentScreenState extends ConsumerState<ReportContentScreen> {
   }
 
   Future<void> _save() async {
-    // Aucune photo locale en attente → navigation directe
+    final router = ref.read(routerProvider); // Riverpod pur — zéro dépendance InheritedGoRouter
+    final messenger = ScaffoldMessenger.of(context);
     if (_pendingUploads == 0) {
-      context.go('/reports/${widget.reportId}');
+      router.go('/reports/${widget.reportId}');
       return;
     }
     setState(() => _saving = true);
     final ok = await _uploadPending();
     if (!mounted) return;
     if (!ok) {
-      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
+      messenger.showSnackBar(const SnackBar(
         content: Text('Certaines photos n\'ont pas pu être envoyées.'),
         backgroundColor: AppColors.error,
       ));
       setState(() => _saving = false);
       return;
     }
-    context.go('/reports/${widget.reportId}');
+    router.go('/reports/${widget.reportId}');
   }
 
   // ─── Génération IA ────────────────────────────────────────────────────────────
 
   Future<void> _generateWithAi() async {
+    final router = ref.read(routerProvider); // Riverpod pur — zéro dépendance InheritedGoRouter
+    final messenger = ScaffoldMessenger.of(context);
     setState(() => _generating = true);
 
     // 1. Uploader les photos locales non encore envoyées
@@ -332,7 +339,7 @@ class _ReportContentScreenState extends ConsumerState<ReportContentScreen> {
     // 2. Vérifier qu'on a bien des photos sur le serveur (les uploads déplacent vers _remotePhotos)
     if (_remotePhotos.isEmpty) {
       setState(() => _generating = false);
-      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
+      messenger.showSnackBar(const SnackBar(
         content: Text('Ajoutez au moins une photo avant de générer.'),
         backgroundColor: AppColors.error,
       ));
@@ -348,14 +355,14 @@ class _ReportContentScreenState extends ConsumerState<ReportContentScreen> {
             : _globalCommentCtrl.text.trim(),
       );
       if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
+      messenger.showSnackBar(const SnackBar(
         content: Text('Rapport généré avec succès !'),
         backgroundColor: AppColors.success,
       ));
-      context.go('/reports/${widget.reportId}');
+      router.go('/reports/${widget.reportId}');
     } catch (e) {
       if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
+      messenger.showSnackBar(
         SnackBar(content: Text('Erreur IA : $e'), backgroundColor: AppColors.error),
       );
       setState(() => _generating = false);
@@ -375,7 +382,7 @@ class _ReportContentScreenState extends ConsumerState<ReportContentScreen> {
         child: Column(children: [
           _AppBar(
             title: widget.reportTitle,
-            onBack: () => context.pop(),
+            onBack: () => ref.read(routerProvider).pop(),
           ),
           Expanded(
             child: _loadingDraft
@@ -384,6 +391,11 @@ class _ReportContentScreenState extends ConsumerState<ReportContentScreen> {
                     ? _EmptyState(onCamera: _takePhoto, onGallery: _pickFromGallery)
                     : _buildPhotoList(),
           ),
+          if (_undescribedLocalCount > 0)
+            _UndescribedBanner(
+              count: _undescribedLocalCount,
+              onDescribe: _describeUndescribed,
+            ),
           _BottomActions(
             totalPhotos:       _totalPhotos,
             pendingCount:      _pendingUploads,
@@ -395,7 +407,7 @@ class _ReportContentScreenState extends ConsumerState<ReportContentScreen> {
             onToggleComment:   () => setState(() => _showGlobalComment = !_showGlobalComment),
             onSave:            busy ? null : _save,
             onGenerate:        busy || _totalPhotos == 0 ? null : _generateWithAi,
-            onSkip:            busy ? null : () => context.go('/reports/${widget.reportId}'),
+            onSkip:            busy ? null : () => ref.read(routerProvider).go('/reports/${widget.reportId}'),
           ),
         ]),
       ),
@@ -441,7 +453,7 @@ class _ReportContentScreenState extends ConsumerState<ReportContentScreen> {
                   photo:    photo,
                   number:   item.globalIndex + 1,
                   onTap:    () => _openFullscreen(item.globalIndex),
-                  onEdit:   () => _showCommentSheet(photo),
+                  onEdit:   () => _showCommentSheet(photo, title: 'Modifier la description'),
                   onDelete: () => _deleteLocal(photo),
                 );
               }
@@ -721,7 +733,7 @@ class _PhotoCardShell extends StatelessWidget {
                         Icon(Icons.add_comment_outlined, size: 12,
                             color: AppColors.primary.withValues(alpha: 0.7)),
                         const SizedBox(width: 4),
-                        const Text('Ajouter un commentaire',
+                        const Text('Appuyez pour décrire',
                           style: TextStyle(fontSize: 11, color: AppColors.primary,
                               fontStyle: FontStyle.italic)),
                       ]),
@@ -1025,7 +1037,7 @@ class _AiBtn extends StatelessWidget {
                 : const Row(mainAxisSize: MainAxisSize.min, children: [
                     Icon(Icons.auto_awesome_rounded, size: 14, color: Colors.white),
                     SizedBox(width: 6),
-                    Text('Générer avec l\'IA',
+                    Text('Générer le rapport',
                       style: TextStyle(color: Colors.white, fontSize: 12, fontWeight: FontWeight.w700)),
                   ]),
           ),
@@ -1186,7 +1198,10 @@ class _CommentSheetState extends State<_CommentSheet> {
             if (widget.onSkip != null) ...[
               Expanded(
                 child: OutlinedButton(
-                  onPressed: widget.onSkip,
+                  onPressed: () {
+                    Navigator.of(context).pop();
+                    widget.onSkip?.call();
+                  },
                   child: const Text('Ignorer'),
                 ),
               ),
@@ -1197,7 +1212,10 @@ class _CommentSheetState extends State<_CommentSheet> {
               child: AppButton(
                 label:    'Confirmer',
                 icon:     const Icon(Icons.check_rounded, size: 16),
-                onPressed: widget.onConfirm,
+                onPressed: () {
+                  Navigator.of(context).pop();
+                  widget.onConfirm();
+                },
               ),
             ),
           ]),
@@ -1207,127 +1225,172 @@ class _CommentSheetState extends State<_CommentSheet> {
   }
 }
 
-// ─── Batch comment sheet (plusieurs photos) ───────────────────────────────────
+// ─── Photo choice sheet (1 photo) ────────────────────────────────────────────
 
-class _BatchCommentSheet extends StatefulWidget {
-  final List<File> photoFiles;
-  final TextEditingController ctrl;
-  final Future<String> Function(File) transcribeFn;
-  final VoidCallback onConfirm, onSkip;
-
-  const _BatchCommentSheet({
-    required this.photoFiles,
-    required this.ctrl,
-    required this.transcribeFn,
-    required this.onConfirm,
-    required this.onSkip,
-  });
-
-  @override
-  State<_BatchCommentSheet> createState() => _BatchCommentSheetState();
-}
-
-class _BatchCommentSheetState extends State<_BatchCommentSheet> {
-  void _openVoice() {
-    showModalBottomSheet(
-      context: context,
-      isScrollControlled: true,
-      backgroundColor: Colors.transparent,
-      builder: (_) => _VoiceSheet(
-        onTranscribed: (t) {
-          if (t.isNotEmpty) {
-            final c = widget.ctrl.text;
-            widget.ctrl.text = c.isEmpty ? t : '$c $t';
-          }
-        },
-        transcribeFn: widget.transcribeFn,
-      ),
-    );
-  }
+class _PhotoChoiceSheet extends StatelessWidget {
+  final File thumbnailFile;
+  const _PhotoChoiceSheet({required this.thumbnailFile});
 
   @override
   Widget build(BuildContext context) {
-    return Padding(
-      padding: EdgeInsets.only(bottom: MediaQuery.of(context).viewInsets.bottom),
-      child: Container(
-        margin: const EdgeInsets.fromLTRB(12, 0, 12, 12),
-        padding: const EdgeInsets.fromLTRB(20, 16, 20, 24),
-        decoration: BoxDecoration(color: AppColors.surface, borderRadius: BorderRadius.circular(24)),
-        child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
-          Center(child: Container(
-            width: 40, height: 4,
-            margin: const EdgeInsets.only(bottom: 16),
-            decoration: BoxDecoration(color: AppColors.border, borderRadius: BorderRadius.circular(2)),
-          )),
-
-          Text('${widget.photoFiles.length} photos ajoutées',
-            style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w800, color: AppColors.foreground)),
-          const SizedBox(height: 4),
-          const Text(
-            'Ajoutez un commentaire global appliqué à toutes les photos\nou ignorez pour commenter chaque photo individuellement.',
-            style: TextStyle(fontSize: 12, color: AppColors.muted, height: 1.4),
-          ),
-          const SizedBox(height: 14),
-
-          // Miniatures défilantes
-          SizedBox(
-            height: 68,
-            child: ListView.separated(
-              scrollDirection: Axis.horizontal,
-              itemCount: widget.photoFiles.length,
-              separatorBuilder: (_, __) => const SizedBox(width: 6),
-              itemBuilder: (_, i) => ClipRRect(
-                borderRadius: BorderRadius.circular(10),
-                child: Image.file(widget.photoFiles[i], width: 68, height: 68, fit: BoxFit.cover),
-              ),
-            ),
-          ),
-          const SizedBox(height: 14),
-
-          // Champ + micro
-          Row(crossAxisAlignment: CrossAxisAlignment.end, children: [
-            Expanded(
-              child: TextField(
-                controller: widget.ctrl,
-                minLines: 2, maxLines: 4,
-                textCapitalization: TextCapitalization.sentences,
-                decoration: const InputDecoration(
-                  hintText: 'Commentaire commun à toutes les photos…'),
-              ),
-            ),
-            const SizedBox(width: 8),
-            GestureDetector(
-              onTap: _openVoice,
-              child: Container(
-                width: 44, height: 44,
-                decoration: BoxDecoration(
-                  color: AppColors.primary.withValues(alpha: 0.1),
-                  borderRadius: BorderRadius.circular(12),
-                ),
-                child: const Icon(Icons.mic_rounded, size: 20, color: AppColors.primary),
-              ),
-            ),
-          ]),
-          const SizedBox(height: 16),
-
-          Row(children: [
-            Expanded(
-              child: OutlinedButton(
-                onPressed: widget.onSkip,
-                child: const Text('Ignorer'),
-              ),
-            ),
-            const SizedBox(width: 10),
-            Expanded(
-              child: AppButton(
-                label:    'Appliquer à toutes',
-                icon:     const Icon(Icons.check_rounded, size: 15),
-                onPressed: widget.onConfirm,
-              ),
-            ),
-          ]),
-        ]),
+    return Container(
+      margin: const EdgeInsets.fromLTRB(12, 0, 12, 12),
+      padding: const EdgeInsets.fromLTRB(20, 16, 20, 24),
+      decoration: BoxDecoration(
+        color: AppColors.surface,
+        borderRadius: BorderRadius.circular(24),
       ),
+      child: Column(mainAxisSize: MainAxisSize.min, children: [
+        Center(child: Container(
+          width: 40, height: 4,
+          margin: const EdgeInsets.only(bottom: 16),
+          decoration: BoxDecoration(color: AppColors.border, borderRadius: BorderRadius.circular(2)),
+        )),
+
+        const Align(
+          alignment: Alignment.centerLeft,
+          child: Text('Photo ajoutée',
+            style: TextStyle(fontSize: 15, fontWeight: FontWeight.w800, color: AppColors.foreground)),
+        ),
+        const SizedBox(height: 4),
+        const Align(
+          alignment: Alignment.centerLeft,
+          child: Text('Souhaitez-vous décrire cette photo maintenant ?',
+            style: TextStyle(fontSize: 12, color: AppColors.muted)),
+        ),
+        const SizedBox(height: 14),
+
+        ClipRRect(
+          borderRadius: BorderRadius.circular(12),
+          child: Image.file(thumbnailFile, height: 140,
+            width: double.infinity, fit: BoxFit.cover),
+        ),
+        const SizedBox(height: 20),
+
+        Row(children: [
+          Expanded(
+            child: OutlinedButton(
+              onPressed: () => Navigator.of(context).pop(false),
+              child: const Text('Plus tard'),
+            ),
+          ),
+          const SizedBox(width: 10),
+          Expanded(
+            child: AppButton(
+              label:    'Décrire l\'image',
+              icon:     const Icon(Icons.edit_note_rounded, size: 16),
+              onPressed: () => Navigator.of(context).pop(true),
+            ),
+          ),
+        ]),
+      ]),
+    );
+  }
+}
+
+// ─── Batch choice sheet (plusieurs photos) ────────────────────────────────────
+
+class _BatchChoiceSheet extends StatelessWidget {
+  final List<File> photoFiles;
+  const _BatchChoiceSheet({required this.photoFiles});
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      margin: const EdgeInsets.fromLTRB(12, 0, 12, 12),
+      padding: const EdgeInsets.fromLTRB(20, 16, 20, 24),
+      decoration: BoxDecoration(
+        color: AppColors.surface,
+        borderRadius: BorderRadius.circular(24),
+      ),
+      child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
+        Center(child: Container(
+          width: 40, height: 4,
+          margin: const EdgeInsets.only(bottom: 16),
+          decoration: BoxDecoration(color: AppColors.border, borderRadius: BorderRadius.circular(2)),
+        )),
+
+        Text('${photoFiles.length} photos ajoutées',
+          style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w800, color: AppColors.foreground)),
+        const SizedBox(height: 4),
+        const Text('Souhaitez-vous décrire ces photos maintenant ?',
+          style: TextStyle(fontSize: 12, color: AppColors.muted)),
+        const SizedBox(height: 14),
+
+        SizedBox(
+          height: 68,
+          child: ListView.separated(
+            scrollDirection: Axis.horizontal,
+            itemCount: photoFiles.length,
+            separatorBuilder: (_, __) => const SizedBox(width: 6),
+            itemBuilder: (_, i) => ClipRRect(
+              borderRadius: BorderRadius.circular(10),
+              child: Image.file(photoFiles[i], width: 68, height: 68, fit: BoxFit.cover),
+            ),
+          ),
+        ),
+        const SizedBox(height: 20),
+
+        Row(children: [
+          Expanded(
+            child: OutlinedButton(
+              onPressed: () => Navigator.of(context).pop(false),
+              child: const Text('Plus tard'),
+            ),
+          ),
+          const SizedBox(width: 10),
+          Expanded(
+            child: AppButton(
+              label:    'Décrire les images',
+              icon:     const Icon(Icons.edit_note_rounded, size: 16),
+              onPressed: () => Navigator.of(context).pop(true),
+            ),
+          ),
+        ]),
+      ]),
+    );
+  }
+}
+
+// ─── Undescribed banner ───────────────────────────────────────────────────────
+
+class _UndescribedBanner extends StatelessWidget {
+  final int count;
+  final VoidCallback onDescribe;
+  const _UndescribedBanner({required this.count, required this.onDescribe});
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      margin: const EdgeInsets.fromLTRB(16, 0, 16, 8),
+      padding: const EdgeInsets.fromLTRB(12, 10, 12, 10),
+      decoration: BoxDecoration(
+        color: AppColors.primary.withValues(alpha: 0.08),
+        borderRadius: BorderRadius.circular(AppRadius.md),
+        border: Border.all(color: AppColors.primary.withValues(alpha: 0.25)),
+      ),
+      child: Row(children: [
+        const Icon(Icons.info_outline_rounded, size: 16, color: AppColors.primary),
+        const SizedBox(width: 8),
+        Expanded(
+          child: Text(
+            '$count photo${count > 1 ? 's' : ''} sans description',
+            style: const TextStyle(fontSize: 12, color: AppColors.primary, fontWeight: FontWeight.w600),
+          ),
+        ),
+        GestureDetector(
+          onTap: onDescribe,
+          child: Container(
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+            decoration: BoxDecoration(
+              color: AppColors.primary,
+              borderRadius: BorderRadius.circular(8),
+            ),
+            child: const Text('Décrire',
+              style: TextStyle(color: Colors.white, fontSize: 12, fontWeight: FontWeight.w700)),
+          ),
+        ),
+      ]),
     );
   }
 }
@@ -1436,6 +1499,7 @@ class _VoiceSheetState extends State<_VoiceSheet> {
   bool   _transcribing = false;
   String? _error;
   String? _recordPath;
+  String? _transcript;
 
   @override
   void dispose() { _recorder.dispose(); super.dispose(); }
@@ -1448,7 +1512,7 @@ class _VoiceSheetState extends State<_VoiceSheet> {
     final dir  = await getTemporaryDirectory();
     final path = '${dir.path}/voice_${DateTime.now().millisecondsSinceEpoch}.m4a';
     await _recorder.start(const RecordConfig(encoder: AudioEncoder.aacLc), path: path);
-    setState(() { _recording = true; _error = null; _recordPath = path; });
+    setState(() { _recording = true; _error = null; _recordPath = path; _transcript = null; });
   }
 
   Future<void> _stop() async {
@@ -1457,11 +1521,17 @@ class _VoiceSheetState extends State<_VoiceSheet> {
     try {
       final text = await widget.transcribeFn(File(_recordPath!));
       if (mounted) {
-        widget.onTranscribed(text);
-        Navigator.of(context).pop();
+        setState(() { _transcript = text; _transcribing = false; });
       }
     } catch (e) {
       if (mounted) setState(() { _transcribing = false; _error = e.toString(); });
+    }
+  }
+
+  void _confirm() {
+    if (_transcript != null && _transcript!.isNotEmpty) {
+      widget.onTranscribed(_transcript!);
+      Navigator.of(context).pop();
     }
   }
 
@@ -1469,7 +1539,7 @@ class _VoiceSheetState extends State<_VoiceSheet> {
   Widget build(BuildContext context) {
     return Container(
       margin: const EdgeInsets.fromLTRB(12, 0, 12, 12),
-      padding: const EdgeInsets.fromLTRB(20, 20, 20, 28),
+      padding: EdgeInsets.fromLTRB(20, 20, 20, 20 + MediaQuery.of(context).viewInsets.bottom),
       decoration: BoxDecoration(color: AppColors.surface, borderRadius: BorderRadius.circular(24)),
       child: Column(mainAxisSize: MainAxisSize.min, children: [
         Center(child: Container(
@@ -1483,12 +1553,27 @@ class _VoiceSheetState extends State<_VoiceSheet> {
         const Text('Appuyez sur le bouton et parlez',
           style: TextStyle(fontSize: 13, color: AppColors.muted)),
         const SizedBox(height: 28),
-        if (_transcribing)
+
+        // Si transcription réussie, afficher le texte
+        if (_transcript != null && _transcript!.isNotEmpty)
+          Container(
+            width: double.infinity,
+            padding: const EdgeInsets.all(12),
+            decoration: BoxDecoration(
+              color: const Color(0xFFF5F3FF),
+              borderRadius: BorderRadius.circular(12),
+              border: Border.all(color: AppColors.primary.withValues(alpha: 0.3)),
+            ),
+            child: Text(_transcript!, style: const TextStyle(fontSize: 13, color: AppColors.foreground, height: 1.5)),
+          )
+        // Si en cours de transcription
+        else if (_transcribing)
           const Column(children: [
             CircularProgressIndicator(color: AppColors.primary),
             SizedBox(height: 12),
             Text('Transcription en cours…', style: TextStyle(color: AppColors.muted, fontSize: 13)),
           ])
+        // État initial ou enregistrement
         else
           GestureDetector(
             onTap: _recording ? _stop : _start,
@@ -1515,18 +1600,43 @@ class _VoiceSheetState extends State<_VoiceSheet> {
             ),
           ),
         const SizedBox(height: 14),
-        Text(
-          _recording ? 'En cours… Appuyez pour arrêter' : 'Appuyez pour démarrer',
-          style: TextStyle(
-            fontSize: 13,
-            color: _recording ? AppColors.error : AppColors.muted,
-            fontWeight: _recording ? FontWeight.w600 : FontWeight.normal,
+        if (!(_transcript != null && _transcript!.isNotEmpty))
+          Text(
+            _recording ? 'En cours… Appuyez pour arrêter' : 'Appuyez pour démarrer',
+            style: TextStyle(
+              fontSize: 13,
+              color: _recording ? AppColors.error : AppColors.muted,
+              fontWeight: _recording ? FontWeight.w600 : FontWeight.normal,
+            ),
           ),
-        ),
         if (_error != null) ...[
           const SizedBox(height: 12),
           Text(_error!, textAlign: TextAlign.center,
             style: const TextStyle(fontSize: 12, color: AppColors.error)),
+        ],
+        
+        // Boutons de confirmation
+        if (_transcript != null && _transcript!.isNotEmpty) ...[
+          const SizedBox(height: 16),
+          Row(children: [
+            Expanded(
+              child: OutlinedButton(
+                onPressed: () {
+                  setState(() => _transcript = null);
+                  _start();
+                },
+                child: const Text('Ré-enregistrer'),
+              ),
+            ),
+            const SizedBox(width: 10),
+            Expanded(
+              child: AppButton(
+                label: 'Utiliser',
+                icon: const Icon(Icons.check_rounded, size: 16),
+                onPressed: _confirm,
+              ),
+            ),
+          ]),
         ],
       ]),
     );

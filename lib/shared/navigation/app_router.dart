@@ -180,27 +180,34 @@ final routerProvider = Provider<GoRouter>((ref) {
   );
 });
 
-CustomTransitionPage<void> _fade(Widget child, GoRouterState state) {
-  return CustomTransitionPage<void>(
+// ─────────────────────────────────────────────────────────────────────────
+// PAGE TRANSITIONS
+// ─────────────────────────────────────────────────────────────────────────
+//
+// RÈGLE CRITIQUE (GoRouter 14.x) :
+//   - Avec CustomTransitionPage + animation : 2 pages COEXISTENT dans l'arbre
+//     pendant l'animation. GoRouter démonte _GoRouterStateRegistration
+//     (InheritedWidget) dès que la nouvelle page est poussée, AVANT qu'une
+//     éventuelle async operation de l'ancienne page ait fini.
+//     Si cette operation appelle setState() ou accède au context, l'assertion
+//     _dependents.isEmpty échoue dans InheritedElement.unmount().
+//   - Avec NoTransitionPage : pas d'animation → les 2 pages ne sont JAMAIS
+//     en même temps dans l'arbre → pas de risque.
+//
+// SOLUTION APPLIQUÉE :
+//   - TOUTES les pages (routines et sous-routes) utilisent NoTransitionPage
+//   - Pas d'animation → cycle de vie des InheritedWidgets toujours respecté
+//   - Performance : démontage immédiat = pas de rebuild inutile
+
+Page<void> _fade(Widget child, GoRouterState state) {
+  // Note : _fade n'existait que avec l'ancienne approche d'animation.
+  // Remplacé par NoTransitionPage pour éviter le bug '_dependents.isEmpty'.
+  return NoTransitionPage<void>(
     key: state.pageKey,
     child: child,
-    transitionsBuilder: (_, animation, __, child) => FadeTransition(
-      opacity: CurveTween(curve: Curves.easeInOut).animate(animation),
-      child: child,
-    ),
   );
 }
 
-// Sous-routes (détail, création, édition, …) : NoTransitionPage sans animation.
-//
-// POURQUOI : avec CustomTransitionPage + animation (fade ou slide), les deux
-// pages (entrante et sortante) coexistent dans l'arbre pendant toute la durée
-// de l'animation. GoRouter 14.x démonte _GoRouterStateRegistration (InheritedWidget
-// per-route) de l'ancienne page dès que la nouvelle est poussée, AVANT la fin
-// de l'animation. Si un widget de la page sortante est encore monté à ce moment,
-// l'assertion _dependents.isEmpty dans InheritedElement.unmount() se déclenche.
-// NoTransitionPage n'a pas d'animation → les deux pages ne sont jamais en même
-// temps dans l'arbre → le cycle de vie des InheritedWidgets est toujours respecté.
 Page<void> _subPage(Widget child, GoRouterState state) {
   return NoTransitionPage<void>(
     key: state.pageKey,

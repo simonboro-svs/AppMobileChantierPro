@@ -1,9 +1,9 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:go_router/go_router.dart';
 import '../../core/constants/app_colors.dart';
 import '../../core/providers/auth_provider.dart';
+import 'app_router.dart';
 
 class _NavItem {
   final String label;
@@ -107,7 +107,7 @@ class MainScaffold extends ConsumerWidget {
                     onTap: () {
                       if (!selected) {
                         HapticFeedback.lightImpact();
-                        context.go(item.path);
+                        ref.read(routerProvider).go(item.path);
                       }
                     },
                     behavior: HitTestBehavior.opaque,

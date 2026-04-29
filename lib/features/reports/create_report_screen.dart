@@ -2,7 +2,6 @@ import 'dart:async';
 import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:go_router/go_router.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:record/record.dart';
 import '../../core/constants/app_colors.dart';
@@ -12,6 +11,7 @@ import '../../core/models/template.dart';
 import '../../core/models/member.dart';
 import '../../core/models/report.dart';
 import '../../shared/widgets/app_button.dart';
+import '../../shared/navigation/app_router.dart';
 
 class CreateReportScreen extends ConsumerStatefulWidget {
   const CreateReportScreen({super.key});
@@ -75,7 +75,10 @@ class _CreateReportScreenState extends ConsumerState<CreateReportScreen>
   /// Enregistre un brouillon et revient en arrière.
   Future<void> _saveDraft() async {
     if (!(_formKey.currentState?.validate() ?? false)) return;
-    FocusScope.of(context).unfocus();
+    // Capturer router ET messenger avant tout await — Riverpod pur, zéro dépendance InheritedWidget.
+    final router    = ref.read(routerProvider);
+    final messenger = ScaffoldMessenger.of(context);
+    FocusManager.instance.primaryFocus?.unfocus();
     setState(() { _saving = true; _error = null; });
 
     try {
@@ -102,8 +105,8 @@ class _CreateReportScreenState extends ConsumerState<CreateReportScreen>
       });
 
       if (mounted) {
-        context.pop();
-        ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
+        router.pop();
+        messenger.showSnackBar(const SnackBar(
           content: Row(children: [
             Icon(Icons.check_circle_rounded, color: Colors.white, size: 18),
             SizedBox(width: 10),
@@ -120,7 +123,11 @@ class _CreateReportScreenState extends ConsumerState<CreateReportScreen>
   /// Crée un brouillon puis navigue vers l'écran d'ajout de contenu.
   Future<void> _continue() async {
     if (!(_formKey.currentState?.validate() ?? false)) return;
-    FocusScope.of(context).unfocus();
+    // ref.read(routerProvider) : accès Riverpod pur, ZÉRO dépendance InheritedWidget.
+    // GoRouter.of(context) enregistrerait un dépendant sur InheritedGoRouter —
+    // quand la navigation démonte l'écran, cette dépendance déclenche _dependents.isEmpty.
+    final router = ref.read(routerProvider);
+    FocusManager.instance.primaryFocus?.unfocus();
     setState(() { _saving = true; _error = null; });
 
     try {
@@ -146,14 +153,7 @@ class _CreateReportScreenState extends ConsumerState<CreateReportScreen>
         'content':  initialContent,
       });
 
-      if (mounted) {
-        // addPostFrameCallback : la navigation s'exécute après que le frame courant
-        // a terminé tous ses setState/rebuilds en cours, évitant tout conflit
-        // de cycle de vie avec les InheritedWidgets de GoRouter 14.x.
-        WidgetsBinding.instance.addPostFrameCallback((_) {
-          if (mounted) context.go('/reports/${report.id}/content', extra: report.title);
-        });
-      }
+      if (mounted) router.go('/reports/${report.id}/content', extra: report.title);
     } catch (e) {
       if (mounted) setState(() { _saving = false; _error = e.toString(); });
     }
@@ -161,6 +161,8 @@ class _CreateReportScreenState extends ConsumerState<CreateReportScreen>
 
   /// Ouvre le dialog de génération IA.
   void _openAiDialog() {
+    final router    = ref.read(routerProvider);
+    final messenger = ScaffoldMessenger.of(context);
     showModalBottomSheet(
       context: context,
       isScrollControlled: true,
@@ -171,19 +173,15 @@ class _CreateReportScreenState extends ConsumerState<CreateReportScreen>
         selectedTeam: _selectedTeam,
         onGenerated: (report) {
           if (mounted) {
-            WidgetsBinding.instance.addPostFrameCallback((_) {
-              if (mounted) {
-                context.go('/reports/${report.id}');
-                ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
-                  content: Row(children: [
-                    Icon(Icons.auto_awesome_rounded, color: Colors.white, size: 18),
-                    SizedBox(width: 10),
-                    Text('Rapport généré par l\'IA !'),
-                  ]),
-                  backgroundColor: Color(0xFF7C3AED),
-                ));
-              }
-            });
+            messenger.showSnackBar(const SnackBar(
+                content: Row(children: [
+                  Icon(Icons.auto_awesome_rounded, color: Colors.white, size: 18),
+                  SizedBox(width: 10),
+                  Text('Rapport généré par l\'IA !'),
+                ]),
+                backgroundColor: Color(0xFF7C3AED),
+              ));
+              router.go('/reports/${report.id}');
           }
         },
       ),
@@ -197,7 +195,7 @@ class _CreateReportScreenState extends ConsumerState<CreateReportScreen>
       body: Column(
         children: [
           // ── Header ───────────────────────────────────────────────────
-          _CreateHeader(onBack: () => context.pop()),
+          _CreateHeader(onBack: () => ref.read(routerProvider).pop()),
 
           // ── Content ──────────────────────────────────────────────────
           Expanded(
@@ -427,15 +425,18 @@ class _AiGenerateSheetState extends ConsumerState<_AiGenerateSheet> {
       context: context,
       isScrollControlled: true,
       backgroundColor: Colors.transparent,
-      builder: (_) => _VoiceInputSheet(
+      builder: (BuildContext sheetContext) => _VoiceInputSheet(
         onTranscribed: (text) {
-          if (text.isNotEmpty) {
+          if (text.isNotEmpty && mounted) {
             final current = _descCtrl.text;
             _descCtrl.text = current.isEmpty ? text : '$current $text';
             _descCtrl.selection = TextSelection.fromPosition(
               TextPosition(offset: _descCtrl.text.length),
             );
           }
+        },
+        onConfirm: () {
+          if (mounted) Navigator.of(context).pop();
         },
         transcribeFn: (file) => ref.read(apiServiceProvider).transcribeStandalone(file),
       ),
@@ -471,7 +472,6 @@ class _AiGenerateSheetState extends ConsumerState<_AiGenerateSheet> {
         teamId:     widget.selectedTeam?.id,
       );
       if (mounted) {
-        Navigator.of(context).pop();
         widget.onGenerated(result.report);
       }
     } catch (e) {
@@ -961,10 +961,12 @@ class _ErrorBanner extends StatelessWidget {
 class _VoiceInputSheet extends StatefulWidget {
   final Future<String> Function(File) transcribeFn;
   final void Function(String) onTranscribed;
+  final VoidCallback onConfirm;
 
   const _VoiceInputSheet({
     required this.transcribeFn,
     required this.onTranscribed,
+    required this.onConfirm,
   });
 
   @override
@@ -1022,15 +1024,17 @@ class _VoiceInputSheetState extends State<_VoiceInputSheet>
   Future<void> _stopAndTranscribe() async {
     _timer?.cancel();
     final path = await _recorder.stop();
+    if (!mounted) return;
     setState(() { _recording = false; _processing = true; });
     try {
       final file = File(path ?? _audioPath ?? '');
       final text = await widget.transcribeFn(file);
-      setState(() { _transcript = text; _processing = false; });
+      if (mounted) setState(() { _transcript = text; _processing = false; });
     } catch (e) {
-      setState(() { _error = e.toString(); _processing = false; });
+      if (mounted) setState(() { _error = e.toString(); _processing = false; });
     }
   }
+
 
   String _formatDuration(Duration d) {
     final m = d.inMinutes.remainder(60).toString().padLeft(2, '0');
@@ -1155,8 +1159,10 @@ class _VoiceInputSheetState extends State<_VoiceInputSheet>
                     shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
                   ),
                   onPressed: () {
-                    widget.onTranscribed(_transcript!);
-                    Navigator.of(context).pop();
+                    if (mounted) {
+                      widget.onTranscribed(_transcript!);
+                      widget.onConfirm();
+                    }
                   },
                   icon: const Icon(Icons.check_rounded, size: 16),
                   label: const Text('Utiliser', style: TextStyle(fontWeight: FontWeight.w700)),

@@ -1,11 +1,11 @@
 import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:go_router/go_router.dart';
 import '../../core/constants/app_colors.dart';
 import '../../core/constants/app_theme.dart';
 import '../../core/providers/auth_provider.dart';
 import '../../core/models/report.dart';
+import '../../shared/navigation/app_router.dart';
 import '../../shared/widgets/empty_state.dart';
 import '../../shared/widgets/report_card_widget.dart';
 import '../../shared/widgets/skeleton_loader.dart';
@@ -30,13 +30,11 @@ IconData _statusIcon(String s) => switch (s) {
   _           => Icons.list_rounded,
 };
 
-Color _statusAccent(String s) => switch (s) {
-  'draft'     => AppColors.statusDraftText,
-  'submitted' => AppColors.statusSubmittedText,
-  'approved'  => AppColors.statusApprovedText,
-  'archived'  => AppColors.statusArchivedText,
-  _           => AppColors.primary,
-};
+/// Utilise les mêmes couleurs que ReportCardWidget pour cohérence avec les statuts réels
+Color _statusAccent(String s) {
+  final (_, textColor) = AppColors.statusColors(s);
+  return textColor;
+}
 
 // ─── Screen ───────────────────────────────────────────────────────────────────
 
@@ -189,8 +187,8 @@ class _ReportsScreenState extends ConsumerState<ReportsScreen> {
 
       floatingActionButton: user != null && user.isSuperAdmin != true
           ? _CreateFab(
-              onField:   () async { await context.push('/reports/field');   if (mounted) _loadFresh(); },
-              onClassic: () async { await context.push('/reports/create');  if (mounted) _loadFresh(); },
+              onField:   () async { await ref.read(routerProvider).push('/reports/field');   if (mounted) _loadFresh(); },
+              onClassic: () async { await ref.read(routerProvider).push('/reports/create');  if (mounted) _loadFresh(); },
             )
           : null,
     );
@@ -225,7 +223,7 @@ class _ReportsScreenState extends ConsumerState<ReportsScreen> {
         subtitle:    subtitle,
         actionLabel: isSuperAdmin ? null : 'Créer un rapport',
         onAction:    isSuperAdmin ? null : () async {
-          await context.push('/reports/create');
+          await ref.read(routerProvider).push('/reports/create');
           if (mounted) _loadFresh();
         },
       );
@@ -261,14 +259,14 @@ class _ReportsScreenState extends ConsumerState<ReportsScreen> {
             children: [
               ReportCardWidget(
                 report: r,
-                onTap:  () => context.push('/reports/${r.id}'),
+                onTap:  () => ref.read(routerProvider).push('/reports/${r.id}'),
               ),
               if (isDraft && canEdit)
                 Padding(
                   padding: const EdgeInsets.only(left: 8, bottom: 12, top: -4),
                   child: GestureDetector(
                     onTap: () async {
-                      await context.push('/reports/${r.id}/content', extra: r.title);
+                      await ref.read(routerProvider).push('/reports/${r.id}/content', extra: r.title);
                       if (mounted) _loadFresh();
                     },
                     child: Container(
@@ -594,23 +592,23 @@ class _FilterChip extends StatelessWidget {
         curve:    Curves.easeInOut,
         padding:  const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
         decoration: BoxDecoration(
-          color:        isActive ? accent : AppColors.surfaceVariant,
+          color:        isActive ? accent : accent.withValues(alpha: 0.08),
           borderRadius: BorderRadius.circular(AppRadius.full),
           border:       Border.all(
-            color: isActive ? accent : AppColors.border,
+            color: isActive ? accent : accent.withValues(alpha: 0.35),
           ),
         ),
         child: Row(
           mainAxisSize: MainAxisSize.min,
           children: [
-            Icon(icon, size: 13, color: isActive ? Colors.white : AppColors.muted),
+            Icon(icon, size: 13, color: isActive ? Colors.white : accent),
             const SizedBox(width: 5),
             Text(
               label,
               style: TextStyle(
                 fontSize:   12,
                 fontWeight: FontWeight.w700,
-                color:      isActive ? Colors.white : AppColors.muted,
+                color:      isActive ? Colors.white : accent,
               ),
             ),
           ],

@@ -1,11 +1,11 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:go_router/go_router.dart';
 import 'package:intl/intl.dart';
 import '../../core/constants/app_colors.dart';
 import '../../core/constants/app_theme.dart';
 import '../../core/providers/auth_provider.dart';
 import '../../core/models/report.dart';
+import '../../shared/navigation/app_router.dart';
 
 class ReportVersionsScreen extends ConsumerStatefulWidget {
   final int reportId;
@@ -43,6 +43,7 @@ class _ReportVersionsScreenState extends ConsumerState<ReportVersionsScreen> {
   }
 
   Future<void> _saveVersion() async {
+    final messenger = ScaffoldMessenger.of(context);
     final noteCtrl = TextEditingController();
     final note = await showDialog<String>(
       context: context,
@@ -72,13 +73,15 @@ class _ReportVersionsScreenState extends ConsumerState<ReportVersionsScreen> {
     try {
       await ref.read(apiServiceProvider).saveVersion(widget.reportId, note: note);
       await _load();
-      if (mounted) _snack('Version sauvegardée !', success: true);
+      if (mounted) _showSnack(messenger, 'Version sauvegardée !', success: true);
     } catch (e) {
-      if (mounted) _snack(e.toString());
+      if (mounted) _showSnack(messenger, e.toString());
     }
   }
 
   Future<void> _restore(ReportVersion version) async {
+    final router = ref.read(routerProvider); // capturer avant tout await
+    final messenger = ScaffoldMessenger.of(context);
     final ok = await showDialog<bool>(
       context: context,
       builder: (_) => AlertDialog(
@@ -109,16 +112,28 @@ class _ReportVersionsScreenState extends ConsumerState<ReportVersionsScreen> {
     try {
       await ref.read(apiServiceProvider).restoreVersion(widget.reportId, version.id);
       if (mounted) {
-        _snack('Version restaurée avec succès !', success: true);
-        context.pop(true); // retourne true → rechargement dans le parent
+        _showSnack(messenger, 'Version restaurée avec succès !', success: true);
+        router.pop(true); // retourne true → rechargement dans le parent
       }
     } catch (e) {
-      if (mounted) { setState(() => _restoring = false); _snack(e.toString()); }
+      if (mounted) { setState(() => _restoring = false); _showSnack(messenger, e.toString()); }
     }
   }
 
   void _snack(String msg, {bool success = false}) {
     ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+      content: Row(children: [
+        Icon(success ? Icons.check_circle_rounded : Icons.error_outline_rounded,
+            color: Colors.white, size: 18),
+        const SizedBox(width: 10),
+        Expanded(child: Text(msg)),
+      ]),
+      backgroundColor: success ? AppColors.success : AppColors.error,
+    ));
+  }
+
+  void _showSnack(ScaffoldMessengerState messenger, String msg, {bool success = false}) {
+    messenger.showSnackBar(SnackBar(
       content: Row(children: [
         Icon(success ? Icons.check_circle_rounded : Icons.error_outline_rounded,
             color: Colors.white, size: 18),
@@ -136,7 +151,7 @@ class _ReportVersionsScreenState extends ConsumerState<ReportVersionsScreen> {
       appBar: AppBar(
         leading: IconButton(
           icon: const Icon(Icons.arrow_back_ios_rounded, size: 18),
-          onPressed: () => context.pop(),
+          onPressed: () => ref.read(routerProvider).pop(),
         ),
         title: const Text('Historique des versions', style: TextStyle(fontSize: 16)),
         actions: [

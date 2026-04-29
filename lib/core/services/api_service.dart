@@ -14,7 +14,7 @@ import 'storage_service.dart';
 /// Exposed for settings display
 const String kApiBaseUrl = String.fromEnvironment(
   'API_BASE_URL',
-  defaultValue: 'http://192.168.11.131:8000/api/',
+  defaultValue: 'http://192.168.11.127:8000/api/',
 );
 
 const String _kBaseUrl = kApiBaseUrl;

@@ -487,6 +487,8 @@ class _CreateTemplateSheetState extends ConsumerState<_CreateTemplateSheet> {
     if (name.isEmpty) { setState(() => _error = 'Le nom est obligatoire.'); return; }
     if (desc.isEmpty) { setState(() => _error = 'La description est obligatoire.'); return; }
 
+    final navigator = Navigator.of(context);
+    final messenger = ScaffoldMessenger.of(context);
     setState(() { _generating = true; _error = null; });
     try {
       final api    = ref.read(apiServiceProvider);
@@ -494,9 +496,9 @@ class _CreateTemplateSheetState extends ConsumerState<_CreateTemplateSheet> {
       await api.aiGenerateTemplate(name: name, description: desc, category: _category);
       // L'IA génère la structure — on recharge la liste
       if (mounted) {
-        Navigator.of(context).pop();
+        navigator.pop();
         widget.onCreated();
-        ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
+        messenger.showSnackBar(const SnackBar(
           content: Row(children: [
             Icon(Icons.auto_awesome_rounded, color: Colors.white, size: 16),
             SizedBox(width: 8),

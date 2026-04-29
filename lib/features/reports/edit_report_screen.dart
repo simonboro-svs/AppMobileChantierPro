@@ -2,7 +2,6 @@ import 'dart:async';
 import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:go_router/go_router.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:record/record.dart';
 import '../../core/constants/app_colors.dart';
@@ -10,6 +9,7 @@ import '../../core/constants/app_theme.dart';
 import '../../core/providers/auth_provider.dart';
 import '../../core/models/report.dart';
 import '../../core/models/member.dart';
+import '../../shared/navigation/app_router.dart';
 
 class EditReportScreen extends ConsumerStatefulWidget {
   final int reportId;
@@ -74,6 +74,7 @@ class _EditReportScreenState extends ConsumerState<EditReportScreen> {
       _snack('Le titre est obligatoire.');
       return;
     }
+    final router = ref.read(routerProvider); // capturer avant tout await
     setState(() { _saving = true; _error = null; });
     try {
       final api = ref.read(apiServiceProvider);
@@ -86,7 +87,7 @@ class _EditReportScreenState extends ConsumerState<EditReportScreen> {
       });
       if (mounted) {
         _snack('Rapport enregistré !', success: true);
-        context.pop(true);
+        router.pop(true);
       }
     } catch (e) {
       if (mounted) setState(() { _saving = false; _error = e.toString(); });
@@ -128,7 +129,7 @@ class _EditReportScreenState extends ConsumerState<EditReportScreen> {
       appBar: AppBar(
         leading: IconButton(
           icon: const Icon(Icons.arrow_back_ios_rounded, size: 18),
-          onPressed: () => context.pop(),
+          onPressed: () => ref.read(routerProvider).pop(),
           color: AppColors.foreground,
         ),
         title: const Text('Modifier le rapport', style: TextStyle(fontSize: 16)),
@@ -349,9 +350,9 @@ class _EditableFieldState extends ConsumerState<_EditableField> {
       context: context,
       isScrollControlled: true,
       backgroundColor: Colors.transparent,
-      builder: (_) => _VoiceInputSheet(
+      builder: (BuildContext sheetContext) => _VoiceInputSheet(
         onTranscribed: (text) {
-          if (text.isNotEmpty) {
+          if (text.isNotEmpty && mounted) {
             final current = _ctrl.text;
             _ctrl.text = current.isEmpty ? text : '$current $text';
             _ctrl.selection = TextSelection.fromPosition(
@@ -359,6 +360,9 @@ class _EditableFieldState extends ConsumerState<_EditableField> {
             );
             widget.onChanged(_ctrl.text);
           }
+        },
+        onConfirm: () {
+          if (mounted) Navigator.of(context).pop();
         },
         transcribeFn: (file) async {
           final res = await ref.read(apiServiceProvider).transcribeAudio(
@@ -586,10 +590,12 @@ class _ErrorBanner extends StatelessWidget {
 class _VoiceInputSheet extends StatefulWidget {
   final Future<String> Function(File) transcribeFn;
   final void Function(String) onTranscribed;
+  final VoidCallback onConfirm;
 
   const _VoiceInputSheet({
     required this.transcribeFn,
     required this.onTranscribed,
+    required this.onConfirm,
   });
 
   @override
@@ -772,8 +778,10 @@ class _VoiceInputSheetState extends State<_VoiceInputSheet>
                     shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
                   ),
                   onPressed: () {
-                    widget.onTranscribed(_transcript!);
-                    Navigator.of(context).pop();
+                    if (mounted) {
+                      widget.onTranscribed(_transcript!);
+                      widget.onConfirm();
+                    }
                   },
                   icon: const Icon(Icons.check_rounded, size: 16),
                   label: const Text('Insérer', style: TextStyle(fontWeight: FontWeight.w700)),

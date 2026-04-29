@@ -1,10 +1,10 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
-import 'package:go_router/go_router.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../core/constants/app_colors.dart';
 import '../../core/constants/app_theme.dart';
 import '../../core/providers/auth_provider.dart';
+import '../../shared/navigation/app_router.dart';
 import '../../core/services/api_service.dart' show kApiBaseUrl, ApiException;
 import '../../shared/widgets/app_badge.dart';
 import '../../shared/widgets/app_card.dart';
@@ -204,9 +204,8 @@ class SettingsScreen extends ConsumerWidget {
 
   // ── Déconnexion ────────────────────────────────────────────────────────────
   Future<void> _confirmLogout(BuildContext context, WidgetRef ref) async {
-    // Naviguer vers /login d'abord pour éviter l'écran noir,
-    // puis vider le state auth en arrière-plan.
-    context.go('/login');
+    final router = ref.read(routerProvider);
+    router.go('/login');
     await ref.read(authProvider.notifier).logout();
   }
 }
@@ -235,12 +234,14 @@ class _CreateOrgSheetState extends State<_CreateOrgSheet> {
 
   Future<void> _submit() async {
     if (!(_formKey.currentState?.validate() ?? false)) return;
+    final navigator = Navigator.of(context);
+    final messenger = ScaffoldMessenger.of(context);
     setState(() { _saving = true; _error = null; });
     try {
       await widget.onSave(_ctrl.text.trim());
       if (mounted) {
-        Navigator.pop(context);
-        ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
+        navigator.pop();
+        messenger.showSnackBar(const SnackBar(
           content: Row(children: [
             Icon(Icons.check_circle_rounded, color: Colors.white, size: 18),
             SizedBox(width: 10),
@@ -250,9 +251,9 @@ class _CreateOrgSheetState extends State<_CreateOrgSheet> {
         ));
       }
     } on ApiException catch (e) {
-      setState(() { _error = e.message; _saving = false; });
+      if (mounted) setState(() { _error = e.message; _saving = false; });
     } catch (_) {
-      setState(() { _error = 'Erreur lors de la création.'; _saving = false; });
+      if (mounted) setState(() { _error = 'Erreur lors de la création.'; _saving = false; });
     }
   }
 
@@ -391,12 +392,14 @@ class _ChangePasswordSheetState extends State<_ChangePasswordSheet> {
 
   Future<void> _submit() async {
     if (!(_formKey.currentState?.validate() ?? false)) return;
+    final navigator = Navigator.of(context);
+    final messenger = ScaffoldMessenger.of(context);
     setState(() { _saving = true; _error = null; });
     try {
       await widget.onSave(_oldCtrl.text, _newCtrl.text);
       if (mounted) {
-        Navigator.pop(context);
-        ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
+        navigator.pop();
+        messenger.showSnackBar(const SnackBar(
           content: Row(children: [
             Icon(Icons.check_circle_rounded, color: Colors.white, size: 18),
             SizedBox(width: 10),
@@ -406,7 +409,7 @@ class _ChangePasswordSheetState extends State<_ChangePasswordSheet> {
         ));
       }
     } catch (e) {
-      setState(() { _error = e.toString(); _saving = false; });
+      if (mounted) setState(() { _error = e.toString(); _saving = false; });
     }
   }
 

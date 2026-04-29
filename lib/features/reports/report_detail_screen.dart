@@ -19,6 +19,8 @@ import '../../shared/widgets/app_badge.dart';
 import '../../shared/widgets/app_avatar.dart';
 import '../../shared/widgets/app_button.dart';
 import '../../shared/widgets/skeleton_loader.dart';
+import '../../shared/navigation/app_router.dart';
+import '../../shared/utils/lifecycle_safe_async.dart';
 
 class ReportDetailScreen extends ConsumerStatefulWidget {
   final int reportId;
@@ -79,28 +81,63 @@ class _ReportDetailScreenState extends ConsumerState<ReportDetailScreen> {
   }
 
   Future<void> _pickImage(ImageSource source) async {
+    // SÉCURITÉ: Récupérer messager AVANT les awaits qui peuvent démonter le widget
+    final messenger = getMessengerBeforeAsync();
     final picked = await _imagePicker.pickImage(source: source, imageQuality: 85);
-    if (picked == null) return;
+    
+    // Si utilisateur a fermé le picker ou navigué ailleurs → abort
+    if (picked == null || !mounted) return;
+    
     setState(() => _uploadingImage = true);
     try {
       await ref.read(apiServiceProvider).uploadReportImage(widget.reportId, File(picked.path));
+      if (!mounted) return;  // Vérification après chaque await important
+      
       final imgs = await ref.read(apiServiceProvider).getReportImages(widget.reportId);
-      if (mounted) setState(() { _images = imgs; _uploadingImage = false; });
-      _snack('Photo ajoutée !', success: true);
+      if (!mounted) return;  // Doublement important pour Future.wait-like patterns
+      
+      setState(() { _images = imgs; _uploadingImage = false; });
+      showSnackBarSafely(messenger, SnackBar(
+        content: const Row(children: [
+          Icon(Icons.check_circle_rounded, color: Colors.white, size: 18),
+          SizedBox(width: 10),
+          Expanded(child: Text('Photo ajoutée !')),
+        ]),
+        backgroundColor: AppColors.success,
+      ));
     } catch (e) {
-      if (mounted) { setState(() => _uploadingImage = false); _snack(e.toString()); }
+      if (mounted) {
+        setState(() => _uploadingImage = false);
+        showSnackBarSafely(messenger, SnackBar(
+          content: Row(children: [
+            const Icon(Icons.error_outline_rounded, color: Colors.white, size: 18),
+            const SizedBox(width: 10),
+            Expanded(child: Text(e.toString())),
+          ]),
+          backgroundColor: AppColors.error,
+        ));
+      }
     }
   }
 
   Future<void> _deleteImage(ReportImage image) async {
+    final messenger = getMessengerBeforeAsync();
     final ok = await _confirmDialog('Supprimer cette photo ?', 'Cette action est irréversible.',
         confirmLabel: 'Supprimer', destructive: true);
-    if (!ok) return;
+    if (!ok || !mounted) return;
+    
     try {
       await ref.read(apiServiceProvider).deleteReportImage(widget.reportId, image.id);
       if (mounted) setState(() => _images.removeWhere((i) => i.id == image.id));
     } catch (e) {
-      if (mounted) _snack(e.toString());
+      if (mounted) showSnackBarSafely(messenger, SnackBar(
+        content: Row(children: [
+          const Icon(Icons.error_outline_rounded, color: Colors.white, size: 18),
+          const SizedBox(width: 10),
+          Expanded(child: Text(e.toString())),
+        ]),
+        backgroundColor: AppColors.error,
+      ));
     }
   }
 
@@ -148,46 +185,85 @@ class _ReportDetailScreenState extends ConsumerState<ReportDetailScreen> {
       builder: (_) => _VoiceSheet(
         reportId: widget.reportId,
         onTranscribed: (text) {
-          _commentCtrl.text = text;
-          Navigator.pop(context);
-          _snack('Transcription ajoutée au commentaire !', success: true);
+          // Vérifier mounted car ce callback peut être appelé après une navigation
+          if (mounted) {
+            _commentCtrl.text = text;
+            _snack('Transcription ajoutée au commentaire !', success: true);
+          }
         },
         onAddedAsComment: (comment) {
-          if (mounted) setState(() => _comments.insert(0, comment));
-          Navigator.pop(context);
-          _snack('Message vocal ajouté !', success: true);
+          if (mounted) {
+            setState(() => _comments.insert(0, comment));
+            _snack('Message vocal ajouté !', success: true);
+          }
         },
       ),
     );
   }
 
   Future<void> _submit() async {
+    final messenger = getMessengerBeforeAsync();
     setState(() => _submitting = true);
     try {
       await ref.read(apiServiceProvider).submitReport(widget.reportId);
+      if (!mounted) return;  // Widget peut être démonté entre les deux awaits
       await _load();
-      if (mounted) _snack('Rapport soumis avec succès !', success: true);
+      
+      if (mounted) showSnackBarSafely(messenger, SnackBar(
+        content: const Row(children: [
+          Icon(Icons.check_circle_rounded, color: Colors.white, size: 18),
+          SizedBox(width: 10),
+          Expanded(child: Text('Rapport soumis avec succès !')),
+        ]),
+        backgroundColor: AppColors.success,
+      ));
     } catch (e) {
-      if (mounted) _snack(e.toString());
+      if (mounted) showSnackBarSafely(messenger, SnackBar(
+        content: Row(children: [
+          const Icon(Icons.error_outline_rounded, color: Colors.white, size: 18),
+          const SizedBox(width: 10),
+          Expanded(child: Text(e.toString())),
+        ]),
+        backgroundColor: AppColors.error,
+      ));
     } finally {
       if (mounted) setState(() => _submitting = false);
     }
   }
 
   Future<void> _approve() async {
+    final messenger = getMessengerBeforeAsync();
     setState(() => _submitting = true);
     try {
       await ref.read(apiServiceProvider).approveReport(widget.reportId);
+      if (!mounted) return;
       await _load();
-      if (mounted) _snack('Rapport approuvé !', success: true);
+      
+      if (mounted) showSnackBarSafely(messenger, SnackBar(
+        content: const Row(children: [
+          Icon(Icons.check_circle_rounded, color: Colors.white, size: 18),
+          SizedBox(width: 10),
+          Expanded(child: Text('Rapport approuvé !')),
+        ]),
+        backgroundColor: AppColors.success,
+      ));
     } catch (e) {
-      if (mounted) _snack(e.toString());
+      if (mounted) showSnackBarSafely(messenger, SnackBar(
+        content: Row(children: [
+          const Icon(Icons.error_outline_rounded, color: Colors.white, size: 18),
+          const SizedBox(width: 10),
+          Expanded(child: Text(e.toString())),
+        ]),
+        backgroundColor: AppColors.error,
+      ));
     } finally {
       if (mounted) setState(() => _submitting = false);
     }
   }
 
   Future<void> _archive() async {
+    final router = ref.read(routerProvider);
+    final messenger = ScaffoldMessenger.of(context);
     final ok = await _confirmDialog(
       'Archiver ce rapport ?',
       'Cette action ne peut pas être annulée.',
@@ -198,24 +274,37 @@ class _ReportDetailScreenState extends ConsumerState<ReportDetailScreen> {
     setState(() => _submitting = true);
     try {
       await ref.read(apiServiceProvider).archiveReport(widget.reportId);
-      if (mounted) { context.pop(); _snack('Rapport archivé.', success: true); }
+      if (mounted) { router.pop(); _showSnack(messenger, 'Rapport archivé.', success: true); }
     } catch (e) {
-      if (mounted) { _snack(e.toString()); setState(() => _submitting = false); }
+      if (mounted) { _showSnack(messenger, e.toString()); setState(() => _submitting = false); }
     }
   }
 
   Future<void> _aiGenerateSummary() async {
+    final messenger = getMessengerBeforeAsync();
     setState(() { _aiLoading = true; _aiSummary = null; });
     try {
       final summary = await ref.read(apiServiceProvider).aiSummary(widget.reportId);
       if (mounted) setState(() { _aiSummary = summary; _aiLoading = false; });
     } catch (e) {
-      if (mounted) { setState(() => _aiLoading = false); _snack(e.toString()); }
+      if (mounted) {
+        setState(() => _aiLoading = false);
+        showSnackBarSafely(messenger, SnackBar(
+          content: Row(children: [
+            const Icon(Icons.error_outline_rounded, color: Colors.white, size: 18),
+            const SizedBox(width: 10),
+            Expanded(child: Text(e.toString())),
+          ]),
+          backgroundColor: AppColors.error,
+        ));
+      }
     }
   }
 
   Future<void> _exportPdf() async {
     if (!mounted) return;
+    final messenger = ScaffoldMessenger.of(context);
+    final navigator = Navigator.of(context, rootNavigator: true);
     showDialog(
       context: context,
       barrierDismissible: false,
@@ -227,13 +316,13 @@ class _ReportDetailScreenState extends ConsumerState<ReportDetailScreen> {
       final data = await api.exportReport(widget.reportId);
 
       if (!mounted) return;
-      Navigator.of(context, rootNavigator: true).pop();
+      navigator.pop();
 
       final st     = data['status'] as String? ?? '';
       final rawUrl = data['download_url'] as String?;
 
       if (st != 'done' || rawUrl == null) {
-        _snack(data['error'] as String? ?? 'Échec de la génération PDF.');
+        _showSnack(messenger, data['error'] as String? ?? 'Échec de la génération PDF.');
         return;
       }
 
@@ -248,7 +337,7 @@ class _ReportDetailScreenState extends ConsumerState<ReportDetailScreen> {
       final localPath = await api.downloadPdf(rawUrl);
 
       if (!mounted) return;
-      Navigator.of(context, rootNavigator: true).pop();
+      navigator.pop();
 
       final result = await OpenFile.open(localPath);
       if (result.type != ResultType.done && mounted) {
@@ -257,14 +346,15 @@ class _ReportDetailScreenState extends ConsumerState<ReportDetailScreen> {
       }
     } catch (e) {
       if (!mounted) return;
-      Navigator.of(context, rootNavigator: true).pop();
-      _snack(e.toString());
+      navigator.pop();
+      _showSnack(messenger, e.toString());
     }
   }
 
   /// Partager le rapport : génère le PDF puis ouvre la feuille de partage native.
   Future<void> _shareReport() async {
-    if (!mounted) return;
+    final messenger = ScaffoldMessenger.of(context);
+    final navigator = Navigator.of(context, rootNavigator: true);
     showDialog(
       context: context,
       barrierDismissible: false,
@@ -276,13 +366,13 @@ class _ReportDetailScreenState extends ConsumerState<ReportDetailScreen> {
       final data = await api.exportReport(widget.reportId);
 
       if (!mounted) return;
-      Navigator.of(context, rootNavigator: true).pop();
+      navigator.pop();
 
       final st     = data['status'] as String? ?? '';
       final rawUrl = data['download_url'] as String?;
 
       if (st != 'done' || rawUrl == null) {
-        _snack(data['error'] as String? ?? 'Échec de la génération PDF.');
+        _showSnack(messenger, data['error'] as String? ?? 'Échec de la génération PDF.');
         return;
       }
 
@@ -296,13 +386,13 @@ class _ReportDetailScreenState extends ConsumerState<ReportDetailScreen> {
       final localPath = await api.downloadPdf(rawUrl);
 
       if (!mounted) return;
-      Navigator.of(context, rootNavigator: true).pop();
+      navigator.pop();
 
       _shareFile(localPath);
     } catch (e) {
       if (!mounted) return;
-      Navigator.of(context, rootNavigator: true).pop();
-      _snack(e.toString());
+      navigator.pop();
+      _showSnack(messenger, e.toString());
     }
   }
 
@@ -330,17 +420,46 @@ class _ReportDetailScreenState extends ConsumerState<ReportDetailScreen> {
   Future<void> _sendComment() async {
     final text = _commentCtrl.text.trim();
     if (text.isEmpty) return;
-    _commentCtrl.clear();
+    
+    final messenger = getMessengerBeforeAsync();
+    final previousText = _commentCtrl.text;
+    
+    // Clear immédiatement pour feedback utilisateur
+    _commentCtrl.text = '';
+    
     try {
       final c = await ref.read(apiServiceProvider).addComment(widget.reportId, text);
       if (mounted) setState(() => _comments.insert(0, c));
     } catch (e) {
-      if (mounted) _snack(e.toString());
+      // Restaurer le texte en cas d'erreur pour que l'utilisateur puisse réessayer
+      if (mounted) {
+        _commentCtrl.text = previousText;
+        showSnackBarSafely(messenger, SnackBar(
+          content: Row(children: [
+            const Icon(Icons.error_outline_rounded, color: Colors.white, size: 18),
+            const SizedBox(width: 10),
+            Expanded(child: Text(e.toString())),
+          ]),
+          backgroundColor: AppColors.error,
+        ));
+      }
     }
   }
 
   void _snack(String msg, {bool success = false}) {
     ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+      content: Row(children: [
+        Icon(success ? Icons.check_circle_rounded : Icons.error_outline_rounded,
+            color: Colors.white, size: 18),
+        const SizedBox(width: 10),
+        Expanded(child: Text(msg)),
+      ]),
+      backgroundColor: success ? AppColors.success : AppColors.error,
+    ));
+  }
+
+  void _showSnack(ScaffoldMessengerState messenger, String msg, {bool success = false}) {
+    messenger.showSnackBar(SnackBar(
       content: Row(children: [
         Icon(success ? Icons.check_circle_rounded : Icons.error_outline_rounded,
             color: Colors.white, size: 18),
@@ -430,7 +549,7 @@ class _ReportDetailScreenState extends ConsumerState<ReportDetailScreen> {
                 if (v == 'archive') _archive();
                 if (v == 'export')  _exportPdf();
                 if (v == 'share')   _shareReport();
-                if (v == 'versions') context.push('/reports/${widget.reportId}/versions', extra: _report!.title);
+                if (v == 'versions') ref.read(routerProvider).push('/reports/${widget.reportId}/versions', extra: _report!.title);
               },
               itemBuilder: (_) => [
                 const PopupMenuItem(
@@ -1840,6 +1959,7 @@ class _VoiceSheetState extends ConsumerState<_VoiceSheet>
       final commentData = result['comment'] as Map<String, dynamic>?;
       if (commentData != null && mounted) {
         widget.onAddedAsComment(Comment.fromJson(commentData));
+        if (mounted) Navigator.of(context).pop();
       }
     } catch (e) {
       if (mounted) setState(() { _isTranscribing = false; _error = e.toString(); });
@@ -1943,7 +2063,10 @@ class _VoiceSheetState extends ConsumerState<_VoiceSheet>
             if (_transcript!.isNotEmpty) Row(children: [
               Expanded(
                 child: OutlinedButton.icon(
-                  onPressed: () => widget.onTranscribed(_transcript!),
+                  onPressed: () {
+                    Navigator.of(context).pop();
+                    widget.onTranscribed(_transcript!);
+                  },
                   icon: const Icon(Icons.edit_rounded, size: 15),
                   label: const Text('Copier dans commentaire'),
                   style: OutlinedButton.styleFrom(

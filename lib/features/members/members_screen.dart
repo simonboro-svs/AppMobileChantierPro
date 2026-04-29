@@ -103,6 +103,7 @@ class _MembersScreenState extends ConsumerState<MembersScreen> {
   }
 
   void _showInviteSheet() {
+    final messenger = ScaffoldMessenger.of(context);
     showModalBottomSheet(
       context: context,
       isScrollControlled: true,
@@ -113,7 +114,7 @@ class _MembersScreenState extends ConsumerState<MembersScreen> {
           try {
             await ref.read(apiServiceProvider).inviteMember(email, role);
             if (mounted) {
-              ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+              messenger.showSnackBar(SnackBar(
                 content: const Row(children: [
                   Icon(Icons.check_circle_rounded, color: Colors.white, size: 18),
                   SizedBox(width: 10),
@@ -124,7 +125,7 @@ class _MembersScreenState extends ConsumerState<MembersScreen> {
             }
           } catch (e) {
             if (mounted) {
-              ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+              messenger.showSnackBar(SnackBar(
                 content: Text(e.toString()),
                 backgroundColor: AppColors.error,
               ));
@@ -545,6 +546,7 @@ class _MemberDetailSheetState extends ConsumerState<_MemberDetailSheet> {
     );
     if (confirm != true || !mounted) return;
 
+    final messenger = ScaffoldMessenger.of(context);
     setState(() => _toggling = true);
     try {
       final api = ref.read(apiServiceProvider);
@@ -554,7 +556,7 @@ class _MemberDetailSheetState extends ConsumerState<_MemberDetailSheet> {
       if (mounted) {
         setState(() { _member = updated; _toggling = false; });
         widget.onStatusChanged(updated);
-        ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+        messenger.showSnackBar(SnackBar(
           content: Text(updated.isActive
               ? '${updated.name} a été réactivé.'
               : '${updated.name} a été désactivé.'),
@@ -564,7 +566,7 @@ class _MemberDetailSheetState extends ConsumerState<_MemberDetailSheet> {
     } catch (e) {
       if (mounted) {
         setState(() => _toggling = false);
-        ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+        messenger.showSnackBar(SnackBar(
           content: Text(e.toString()),
           backgroundColor: AppColors.error,
         ));

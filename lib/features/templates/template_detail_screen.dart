@@ -1,10 +1,10 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:go_router/go_router.dart';
 import '../../core/constants/app_colors.dart';
 import '../../core/constants/app_theme.dart';
 import '../../core/providers/auth_provider.dart';
 import '../../core/models/template.dart';
+import '../../shared/navigation/app_router.dart';
 
 // ─── Category helpers ─────────────────────────────────────────────────────────
 
@@ -75,6 +75,10 @@ class _TemplateDetailScreenState extends ConsumerState<TemplateDetailScreen> {
   }
 
   Future<void> _delete() async {
+    // Capturer avant tout await — Riverpod pur, zéro dépendance InheritedWidget.
+    final router    = ref.read(routerProvider);
+    final messenger = ScaffoldMessenger.of(context);
+
     final confirmed = await showDialog<bool>(
       context: context,
       builder: (_) => AlertDialog(
@@ -95,8 +99,8 @@ class _TemplateDetailScreenState extends ConsumerState<TemplateDetailScreen> {
     try {
       await ref.read(apiServiceProvider).deleteTemplate(_template.id);
       if (mounted) {
-        context.pop(true); // true = liste doit se recharger
-        ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+        router.pop(true); // true = liste doit se recharger
+        messenger.showSnackBar(SnackBar(
           content: const Row(children: [
             Icon(Icons.check_circle_rounded, color: Colors.white, size: 16),
             SizedBox(width: 8),
@@ -108,7 +112,7 @@ class _TemplateDetailScreenState extends ConsumerState<TemplateDetailScreen> {
     } catch (e) {
       if (mounted) {
         setState(() => _deleting = false);
-        ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+        messenger.showSnackBar(SnackBar(
           content: Text('Erreur : $e'),
           backgroundColor: AppColors.error,
         ));
@@ -160,7 +164,7 @@ class _TemplateDetailScreenState extends ConsumerState<TemplateDetailScreen> {
                 child: Row(children: [
                   IconButton(
                     icon: const Icon(Icons.arrow_back_ios_rounded, size: 18, color: Colors.white),
-                    onPressed: () => context.pop(false),
+                    onPressed: () => ref.read(routerProvider).pop(false),
                   ),
                   Expanded(
                     child: Column(
@@ -520,6 +524,8 @@ class _EditTemplateSheetState extends ConsumerState<_EditTemplateSheet> {
       setState(() => _error = 'Le nom est obligatoire.');
       return;
     }
+    final navigator = Navigator.of(context);
+    final messenger = ScaffoldMessenger.of(context);
     setState(() { _saving = true; _error = null; });
     try {
       final updated = await ref.read(apiServiceProvider).updateTemplate(
@@ -534,8 +540,8 @@ class _EditTemplateSheetState extends ConsumerState<_EditTemplateSheet> {
       );
       if (mounted) {
         widget.onSaved(updated);
-        Navigator.of(context).pop();
-        ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+        navigator.pop();
+        messenger.showSnackBar(SnackBar(
           content: const Row(children: [
             Icon(Icons.check_circle_rounded, color: Colors.white, size: 16),
             SizedBox(width: 8),
